@@ -5,7 +5,7 @@ claims against repository files. A finding means **check this claim**. It does
 not establish that an instruction is wrong. No daemon, LLM, network, or keys.
 
 Requires Python 3.9+. Install a locally built wheel with `pip install
-/path/to/instruction_drift-0.1.0-py3-none-any.whl`.
+/path/to/instruction_drift-0.2.0-py3-none-any.whl`.
 
 ```sh
 instruction-drift audit .
@@ -19,28 +19,38 @@ instruction-drift --help
 The repository defaults to the current directory. Default instruction files,
 in order, are root AGENTS.md, CLAUDE.md, MUSE.md, and CONTRIBUTING.md. Missing
 default files are skipped; an empty repository passes with a note. `--files`
-replaces that list with paths relative to the repository. Missing explicitly
+replaces that list with paths within the repository (absolute paths inside it are accepted). Missing explicitly
 requested files, unreadable files, and invalid UTF-8 produce parse errors.
 `--files` and `--ignore` accept multiple arguments and can be repeated.
 
 Checks are heuristic:
 
-- **referenced-file (HIGH):** missing path tokens containing `/` and ending in
-  .py, .js, .ts, .md, .json, .yaml, .yml, .toml, .sh, .go, .rs, or .txt;
-  also directory references rooted under src/, tests/, docs/, examples/,
-  scripts/, or bin/. Trailing `/` requires a directory. Paths resolve relative
-  to the repository root. URLs, tokens containing `*`, and paths resolving
-  outside the repository are skipped.
+- **referenced-file (HIGH):** path tokens containing `/` with extensions
+  .py, .js, .ts, .tsx, .jsx, .mjs, .cjs, .mts, .cts, .md, .mdx,
+  .markdown, .json, .yaml, .yml, .toml, .cfg, .ini, .sh, .go, .rs, .txt,
+  .cpp, .cc, .cxx, .hpp, .h, .cs, .java, .rb, .php, .swift, .kt, .kts,
+  .scala, .sql, .html, .css, .scss, .vue, or .svelte (case-insensitive),
+  and Dockerfile, Makefile, GNUmakefile, .gitignore, .dockerignore, and
+  LICENSE when a path includes `/` or `./`. References under src/, tests/,
+  docs/, examples/, scripts/, or bin/ are also checked. Backticked single
+  paths may contain spaces. Anchors, query strings, and trailing :line[:column]
+  are removed; Windows backslashes are normalized. Trailing `/` requires a
+  directory. Paths resolve relative to the repository root. URLs, tokens
+  containing `*`, and paths resolving outside the repository are skipped.
 - **script-in-command (HIGH):** missing path tokens in backticked commands;
-  missing `make target` targets when a root Makefile exists. Simple literal
-  target definitions are recognized; Makefile variables and comments are not
-  definitions. A command path is reported once rather than also as a reference.
-- **prohibition-contradiction (MEDIUM):** “do not use”, “never use”, “must not
-  use”, or “avoid using” followed by an identifier also found in a Python
-  import/from import or JS/TS require/from import. Verify manually: exceptions
-  and test fixtures may be intentional. Instruction files are excluded from
-  source search. Hidden directories, .git, node_modules, dist, __pycache__,
-  .venv, and venv are skipped, as are symlinked directories.
+  literal `make` targets are checked against GNUmakefile, makefile, or Makefile
+  in the selected directory, including `-C` and `--directory`. Multiple targets,
+  common flags and variable assignments are handled. Simple literal target
+  definitions are recognized; variables, comments, and .PHONY declarations are
+  not definitions. A missing makefile skips the target check.
+- **prohibition-contradiction (MEDIUM):** “do not”, “don't”, “never”, or
+  “must not” with “use” or “import”, and “avoid” with an optional “using” or
+  “importing”, followed by an identifier found in a Python import or JS/TS
+  require, dynamic import, or from clause. Submodules and subpaths match on
+  dot or slash boundaries. Verify manually: exceptions and test fixtures may be
+  intentional. Instruction files are excluded from source search. Hidden
+  directories, .git, node_modules, dist, __pycache__, .venv, and venv are
+  skipped, as are symlinked directories.
 
 The report includes files read, file:line locations, kinds, claims, severities,
 details, totals by kind and severity, ignored count, parse-error count, and a
@@ -65,12 +75,18 @@ directory, and prohibits an identifier imported in src/app.py. Auditing it
 returns two HIGH findings, one MEDIUM finding, and exit code 2. Its illustrative
 import does not require an installed dependency because commands are never run.
 
+## What's new in 0.2.0
+
+Path recognition covers more extensions, special filenames, Windows separators,
+spaces, and location suffixes. Prohibition and import matching cover more forms
+and submodules. Make checks handle multiple targets and selected directories;
+instruction-file reads now handle BOMs, duplicates, and repository boundaries.
+
 ## Limitations
 
 This is pattern matching, not semantic judgement. Paraphrased claims are not
 checked. A MEDIUM contradiction needs human review. Commands are not executed;
-only path tokens and simple Makefile target names are checked. Dynamic imports,
-complex shell syntax, generated paths, multiline imports, Makefile includes and
+only path tokens and simple Makefile target names are checked. Complex shell syntax, generated paths, multiline imports, Makefile includes and
 computed targets, and language-specific resolution are not interpreted.
 Lexical import patterns may match comments or strings and may miss real imports.
 Source files that cannot be decoded or read are skipped; this can hide import
