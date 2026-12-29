@@ -68,7 +68,7 @@ class CliTests(unittest.TestCase):
         with redirect_stdout(out), self.assertRaises(SystemExit) as context:
             main(['--version'])
         self.assertEqual(context.exception.code, 0)
-        self.assertIn('0.1.0', out.getvalue())
+        self.assertIn('0.2.0', out.getvalue())
 
     def test_realistic_json(self):
         (self.root / 'AGENTS.md').write_text('`python scripts/old.py`\ntests/old/\nNever use legacy')
