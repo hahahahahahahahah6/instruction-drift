@@ -26,13 +26,13 @@ def imports(root, excluded):
                          and not (Path(directory) / d).is_symlink())
         for name in sorted(files):
             path = Path(directory) / name
-            if path.resolve() in excluded or path.suffix not in ('.py', '.js', '.ts'):
+            if path.resolve() in excluded or path.suffix.lower() not in ('.py', '.js', '.ts', '.tsx', '.jsx', '.mjs', '.cjs', '.mts', '.cts'):
                 continue
             try:
                 content = path.read_text(encoding='utf-8')
             except (OSError, UnicodeError):
                 continue
-            if path.suffix == '.py':
+            if path.suffix.lower() == '.py':
                 for match in re.finditer(r'^\s*(?:from\s+([\w.]+)\s+import\b|import\s+([^\n;#]+))', content, re.M):
                     if match.group(1):
                         identifiers.add(match.group(1))
@@ -40,27 +40,35 @@ def imports(root, excluded):
                         identifiers.update(part.strip().split()[0] for part in
                                            match.group(2).split(',') if part.strip())
             else:
-                identifiers.update(re.findall(r'''(?:require\(\s*|\bfrom\s*)['"]([^'"]+)['"]''', content))
+                identifiers.update(re.findall(r'''(?:\b(?:require|import)\(\s*|\bfrom\s*)['"]([^'"]+)['"]''', content))
     return identifiers
 
 
 def audit(repo='.', files=None, ignore=(), fail_on='high'):
     root = Path(repo).resolve()
-    names = list(DEFAULT_FILES if files is None else files)
+    names = list(dict.fromkeys(DEFAULT_FILES if files is None else files))
     report = dict(files_read=[], findings=[], ignored=0, parse_errors=[], truncated=False)
     if not root.is_dir():
         report['parse_errors'].append({'file': str(repo), 'detail': 'Repository is not a directory'})
     excluded = {(root / name).resolve() for name in names}
     used = imports(root, excluded) if root.is_dir() else set()
-    targets = None
+    targets = {}
     seen = set()
     threshold_hit = False
     for name in names if root.is_dir() else []:
         path = root / name
+        try:
+            relative = path.resolve().relative_to(root)
+        except (ValueError, OSError):
+            report['parse_errors'].append({'file': str(name) if not Path(name).is_absolute() else '<outside repository>',
+                                           'detail': 'Instruction file is outside the repository.'})
+            continue
+        if Path(name).is_absolute():
+            name = relative.as_posix()
         if files is None and not path.exists():
             continue
         try:
-            content = path.read_text(encoding='utf-8')
+            content = path.read_text(encoding='utf-8-sig')
         except (OSError, UnicodeError) as error:
             report['parse_errors'].append({'file': name, 'detail': str(error)})
             continue
@@ -75,23 +83,39 @@ def audit(repo='.', files=None, ignore=(), fail_on='high'):
                 continue
             severity, detail = 'HIGH', ''
             if item.kind == 'prohibition-contradiction':
-                if item.claim not in used:
+                if not any(value == item.claim or value.startswith(item.claim + '.') or
+                           value.startswith(item.claim + '/') for value in used):
                     continue
                 severity = 'MEDIUM'
                 detail = 'Identifier appears in source imports; verify manually.'
             elif item.claim.startswith('make '):
-                makefile = root / 'Makefile'
-                if not makefile.exists():
+                parts = item.claim.split()
+                directory = root / parts[2] if len(parts) == 4 and parts[1] == '-C' else root
+                target = parts[-1]
+                try:
+                    directory.resolve().relative_to(root)
+                except ValueError:
                     continue
-                if targets is None:
+                makefile = next((directory / n for n in ('GNUmakefile', 'makefile', 'Makefile')
+                                 if (directory / n).is_file()), None)
+                if makefile is None:
+                    continue
+                if makefile not in targets:
                     try:
-                        targets = set(re.findall(r'^([A-Za-z0-9_.-]+)\s*:(?!=)', makefile.read_text(encoding='utf-8'), re.M))
+                        content = makefile.read_text(encoding='utf-8-sig')
+                        definitions = set()
+                        for line in content.splitlines():
+                            match = re.match(r'^([A-Za-z0-9_.-]+(?:\s+[A-Za-z0-9_.-]+)*)\s*:(?!=)', line)
+                            if match and match.group(1) != '.PHONY':
+                                definitions.update(match.group(1).split())
+                        targets[makefile] = definitions
                     except (OSError, UnicodeError) as error:
-                        report['parse_errors'].append({'file': 'Makefile', 'detail': str(error)})
-                        targets = set()
-                if item.claim[5:] in targets:
+                        report['parse_errors'].append({'file': makefile.relative_to(root).as_posix(), 'detail': str(error)})
+                        targets[makefile] = set()
+                if target in targets[makefile]:
                     continue
-                detail = 'Target not found in root Makefile.'
+                detail = ('Target not found in root Makefile.' if directory == root else
+                          'Target not found in selected Makefile.')
             else:
                 candidate = root / item.claim
                 try:
